@@ -476,9 +476,9 @@ class BenchConfig:
 
     def _validate_db_type(self) -> None:
         """Raise when the database type is unknown."""
-        if self.db_type not in ("mariadb", "postgres", "sqlite"):
+        if self.db_type not in ("mariadb", "postgres", "sqlite", "turso"):
             raise ConfigError(
-                f"bench.db_type '{self.db_type}' is invalid. Must be 'mariadb', 'postgres', or 'sqlite'."
+                f"bench.db_type '{self.db_type}' is invalid. Must be 'mariadb', 'postgres', 'sqlite', or 'turso'."
             )
 
     # -- derived data --

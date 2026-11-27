@@ -205,7 +205,7 @@ class BenchInitializer:
         # Provision only the configured database engine.
         if self.bench.config.db_type == "postgres":
             self._provision_or_verify(self._postgres_manager(), "PostgreSQL")
-        elif self.bench.config.db_type == "sqlite":
+        elif self.bench.config.db_type in ("sqlite", "turso"):
             pass
         else:
             self._provision_or_verify(self._mariadb_manager(), "MariaDB")

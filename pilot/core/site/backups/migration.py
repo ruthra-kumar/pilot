@@ -133,7 +133,7 @@ class SiteMigrationBackup:
         self._validate_owner(operation_id)
         config = self.site.config_file.read()
         database_engine = config.get("db_type", "mariadb")
-        if database_engine in {"sqlite", "postgres"}:
+        if database_engine in {"sqlite", "turso", "postgres"}:
             self._reset_directory()
             self._create_full_database_backup()
             return []

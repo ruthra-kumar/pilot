@@ -56,7 +56,7 @@ class BenchConfigFiles:
                 "--db-root-password",
                 self.postgres_root_password,
             ]
-        if db_type == "sqlite":
+        if db_type in ("sqlite", "turso"):
             return []
         mariadb = self.bench.config.mariadb
         return [

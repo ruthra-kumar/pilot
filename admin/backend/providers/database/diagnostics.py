@@ -31,7 +31,7 @@ class DatabaseDiagnosticsProvider:
             return
         config = BenchConfig.read(bench_root, validate=False)
         self._engine = config.db_type
-        self._db = None if config.db_type == "sqlite" else make_database(config)
+        self._db = None if config.db_type in ("sqlite", "turso") else make_database(config)
 
     def get_diagnostics(self) -> dict:
         """The database engine, version and status."""

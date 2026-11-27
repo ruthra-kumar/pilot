@@ -27,7 +27,7 @@ class NewCommand(Command):
     # None -> inherit the server-wide value from a sibling bench (default False).
     admin_tls: Annotated[bool | None, Arg(cli=False)] = None
     database: Annotated[
-        Literal["mariadb", "postgres", "sqlite"],
+        Literal["mariadb", "postgres", "sqlite", "turso"],
         Arg(help="Database engine for this bench's sites (default: mariadb)."),
     ] = "mariadb"
     admin_password: Annotated[

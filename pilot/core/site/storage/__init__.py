@@ -116,7 +116,7 @@ class SiteStorageCollector:
     def get_database_bytes(self, sites: list["Site"]) -> dict[str, int]:
         """One server-wide query covers every site. SQLite has no server to
         ask - each site owns a file under its own directory."""
-        if self.bench.config.db_type == "sqlite":
+        if self.bench.config.db_type in ("sqlite", "turso"):
             return {site.config.name: DiskUsage(site.path / "db").bytes for site in sites}
         sizes = self.bench.db.get_schema_sizes()
         return {

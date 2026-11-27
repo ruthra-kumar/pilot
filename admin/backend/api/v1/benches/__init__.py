@@ -274,10 +274,10 @@ def _create_bench_request(data):
         return {}, response
 
     db_type = (data.get("db_type") or "mariadb").strip()
-    if db_type not in ("mariadb", "postgres", "sqlite"):
+    if db_type not in ("mariadb", "postgres", "sqlite", "turso"):
         return {}, error_response(
             "invalid_database",
-            "Database must be 'mariadb', 'postgres', or 'sqlite'.",
+            "Database must be 'mariadb', 'postgres', 'sqlite', or 'turso'.",
             422,
         )
 
