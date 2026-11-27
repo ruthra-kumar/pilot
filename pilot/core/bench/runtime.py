@@ -167,9 +167,18 @@ class BenchRuntime:
         self._warn_missing_python_reloader(on_progress)
         manager = ProcessManager(self.bench)
         self._rebuild_manager_config(manager)
+        if self.bench.config.watch_apps_js:
+            self._install_missing_node_dependencies(on_progress)
         if self.bench.config.admin.enabled and not manager.watch_admin_js:
             self._ensure_admin_dist(on_progress)
         manager.start()
+
+    def _install_missing_node_dependencies(self, on_progress: Callable[[str], None]) -> None:
+        """Install node packages the asset watcher imports; prebuilt assets skip this install."""
+        from pilot.managers.environment import PythonEnvManager
+
+        on_progress("Checking JS dependencies...")
+        PythonEnvManager(self.bench).install_node_dependencies()
 
     def _warn_missing_python_reloader(self, on_progress: Callable[[str], None]) -> None:
         """Warn when Python auto-reload is on but watchdog is missing."""
