@@ -178,3 +178,22 @@ def test_batch_install_drops_only_the_dev_extra_that_does_not_resolve(tmp_path: 
         [str(broken.path)],
         [working.editable_target],
     ]
+
+
+def test_editable_install_lists_frappe_as_a_direct_requirement(tmp_path: Path, monkeypatch) -> None:
+    from pilot.managers import environment
+    from pilot.managers.environment import PythonEnvManager
+
+    bench = make_bench(tmp_path)
+    frappe = _make_app(bench, "frappe", _WITHOUT_DEV_EXTRA)
+    other = _make_app(bench, "other", _WITHOUT_DEV_EXTRA)
+    commands: list[list[str]] = []
+    monkeypatch.setattr(environment, "ensure_uv", lambda: "uv")
+    monkeypatch.setattr(environment, "run_command", lambda command, **_: commands.append(command))
+
+    manager = PythonEnvManager(bench)
+    manager._install_editable(str(other.path))
+    manager._install_editable(str(frappe.path))
+
+    assert commands[0][-4:] == ["-e", str(other.path), "-e", str(frappe.path)]
+    assert commands[1].count(str(frappe.path)) == 1

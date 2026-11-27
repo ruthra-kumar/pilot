@@ -208,9 +208,14 @@ class PythonEnvManager:
                 self.install_app(app)
 
     def _install_editable(self, *targets: str) -> None:
-        """Install packages in editable mode."""
+        """Install packages in editable mode. Frappe is listed too: an app that depends on
+        it makes uv re-resolve it, which fails on frappe's pypika URL dependency unless
+        frappe is a direct requirement."""
         uv = ensure_uv()
         python = str(self.bench.env_path / "bin" / "python")
+        frappe_path = self.bench.apps_path / "frappe"
+        if frappe_path.is_dir() and not any(target.startswith(str(frappe_path)) for target in targets):
+            targets = (*targets, str(frappe_path))
         arguments = [argument for target in targets for argument in ("-e", target)]
         run_command(
             [uv, "pip", "install", "--python", python, *arguments],

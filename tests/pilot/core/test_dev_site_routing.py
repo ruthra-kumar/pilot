@@ -52,6 +52,7 @@ def test_dev_start_warns_when_a_selector_pins_a_multi_site_bench(
         patch("pilot.managers.processes.local.ProcessManager.start") as start,
         patch.object(BenchRuntime, "_rebuild_manager_config"),
         patch.object(BenchRuntime, "_ensure_admin_dist"),
+        patch.object(BenchRuntime, "_install_missing_node_dependencies"),
     ):
         BenchRuntime(bench).start(messages.append)
 
@@ -61,3 +62,21 @@ def test_dev_start_warns_when_a_selector_pins_a_multi_site_bench(
         assert "one.localhost" in warnings[0]
     assert config_path.read_text() == config
     start.assert_called_once()
+
+
+def test_dev_start_installs_missing_node_dependencies_when_watching(tmp_path) -> None:
+    bench = make_bench(tmp_path)
+    (bench.env_path / "bin").mkdir(parents=True)
+    bench.python.touch()
+    with (
+        patch("pilot.managers.processes.local.ProcessManager.stop"),
+        patch("pilot.managers.processes.local.ProcessManager.start"),
+        patch.object(BenchRuntime, "_rebuild_manager_config"),
+        patch.object(BenchRuntime, "_ensure_admin_dist"),
+        patch("pilot.managers.environment.PythonEnvManager.install_node_dependencies") as install,
+    ):
+        BenchRuntime(bench).start(lambda message: None)
+        bench.config.watch_apps_js = False
+        BenchRuntime(bench).start(lambda message: None)
+
+    install.assert_called_once()
