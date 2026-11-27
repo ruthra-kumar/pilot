@@ -280,7 +280,8 @@ class AppRepository:
         where apps are checked out with their full history to work on."""
         from pilot import is_dev_build
 
-        return [] if is_dev_build else ["--depth", "1"]
+        # return [] if is_dev_build else ["--depth", "1"]
+        return ["--depth", "1"]
 
     @staticmethod
     def pack_threads() -> int:
