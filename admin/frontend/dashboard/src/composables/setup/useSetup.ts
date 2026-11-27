@@ -24,6 +24,7 @@ const DB_TYPE_OPTIONS = [
   { label: 'MariaDB', value: 'mariadb' },
   { label: 'PostgreSQL', value: 'postgres' },
   { label: 'SQLite', value: 'sqlite' },
+  { label: 'Turso', value: 'turso' },
 ]
 const STEP_TITLES: Record<string, string> = {
   country: 'Country',

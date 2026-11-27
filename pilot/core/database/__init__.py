@@ -55,8 +55,8 @@ __all__ = [
 
 def make_database(config: "BenchConfig") -> Database:
     """Root-level admin database connection for a bench (not site-specific)."""
-    if config.db_type == "sqlite":
-        raise DatabaseError("SQLite has no shared server; use make_site_database() for site access")
+    if config.db_type in ("sqlite", "turso"):
+        raise DatabaseError("SQLite and Turso have no shared server; use make_site_database() for site access")
     if config.db_type == "postgres":
         postgres = config.postgres
         return PostgreSQL(
@@ -111,7 +111,7 @@ def make_site_database(
             database=config["db_name"],
             connect_timeout=connect_timeout,
         )
-    if db_type == "sqlite":
+    if db_type in ("sqlite", "turso"):
         # Frappe stores SQLite under sites/<site>/db/, not directly in the site folder.
         db_file = Path(bench_root) / "sites" / site_name / "db" / f"{config.get('db_name', site_name)}.db"
         return SQLite(db_path=str(db_file))

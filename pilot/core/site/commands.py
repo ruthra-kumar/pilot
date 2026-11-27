@@ -146,7 +146,7 @@ class SiteCommands:
         as the command returns: frappe reads the credential from argv, where every local
         process can see it, and the admin password is far too valuable for that.
         """
-        if db_type in ("postgres", "sqlite"):
+        if db_type in ("postgres", "sqlite", "turso"):
             yield self.site.bench.get_db_root_args(db_type)
             return
         from pilot.core.database import site_database_name
@@ -170,8 +170,8 @@ class SiteCommands:
         """How to reach the server. Credentials come from setup_credentials."""
         if db_type == "postgres":
             return self.postgres_db_args()
-        if db_type == "sqlite":
-            return ["--db-type", "sqlite"]
+        if db_type in ("sqlite", "turso"):
+            return ["--db-type", db_type]
 
         from pilot.managers.database import MariaDBManager
 

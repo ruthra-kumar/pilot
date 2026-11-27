@@ -39,6 +39,7 @@ if not commit:
         "mariadb": "SET SESSION TRANSACTION READ ONLY",
         "postgres": "SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY",
         "sqlite": "PRAGMA query_only = 1",
+        "turso": "PRAGMA query_only = 1",
     }[frappe.db.db_type])
     frappe.db.commit()
 

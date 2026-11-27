@@ -323,8 +323,8 @@ class DatabaseQuickActions:
 
     def _engine_reason(self) -> str:
         """Why the engine has no quick actions, or an empty string."""
-        if self.config.db_type == "sqlite":
-            return "SQLite does not have a shared database server."
+        if self.config.db_type in ("sqlite", "turso"):
+            return "SQLite and Turso do not have a shared database server."
         if self.config.db_type != "mariadb":
             return self.mariadb_only
         return ""

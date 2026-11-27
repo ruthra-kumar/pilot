@@ -30,11 +30,11 @@ class BenchRuntime:
     @property
     def is_database_ready(self) -> bool:
         """Whether the database that Pilot runs for this production bench is reachable.
-        True for an existing server, SQLite or a development bench."""
+        True for an existing server, SQLite, Turso or a development bench."""
         from pilot.managers.database import MariaDBManager, PostgresManager
 
         config = self.bench.config
-        if not config.production.enabled or config.db_type == "sqlite":
+        if not config.production.enabled or config.db_type in ("sqlite", "turso"):
             return True
         manager = PostgresManager(config.postgres) if config.db_type == "postgres" else MariaDBManager(config.mariadb)
         return manager.config.existing or manager.is_reachable()
