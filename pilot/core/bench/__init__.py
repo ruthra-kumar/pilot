@@ -422,11 +422,11 @@ class Bench:
         """Restart bench in case we are running in production"""
         self.restart_processes()
 
-    def start(self, on_progress: Callable[[str], None] = lambda message: None) -> None:
+    def start(self, on_progress: Callable[[str], None] = lambda message: None, memray: bool = False) -> None:
         """Start the bench processes."""
         from pilot.core.bench.runtime import BenchRuntime
 
-        BenchRuntime(self).start(on_progress)
+        BenchRuntime(self).start(on_progress, memray=memray)
 
     def stop(self, on_progress: Callable[[str], None] = lambda message: None) -> None:
         """Stop the bench processes."""
@@ -492,6 +492,13 @@ class Bench:
         from pilot.internal.host_resources import InstalledPackages
 
         return self.config.reload_python and bool(InstalledPackages(self.env_path).get_version("watchdog"))
+
+    @property
+    def has_memray(self) -> bool:
+        """Whether memray is installed in this bench's Python environment."""
+        from pilot.internal.host_resources import InstalledPackages
+
+        return bool(InstalledPackages(self.env_path).get_version("memray"))
 
     @property
     def is_lite_mode(self) -> bool:

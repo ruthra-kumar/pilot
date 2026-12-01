@@ -84,10 +84,11 @@ def check_unique_names(definitions: list[ProcessDefinition]) -> None:
 
 
 class ProcessDefinitionBuilder:
-    def __init__(self, bench: "Bench", python: Path, watch_admin_js: bool) -> None:
+    def __init__(self, bench: "Bench", python: Path, watch_admin_js: bool, memray: bool = False) -> None:
         self.bench = bench
         self.python = python
         self.watch_admin_js = watch_admin_js
+        self.memray = memray
 
     def prod_process_definitions(self) -> list[ProcessDefinition]:
         """The production processes: workload, Redis and Admin."""
@@ -221,8 +222,7 @@ class ProcessDefinitionBuilder:
     def lite_definition(self, dev: bool = False) -> ProcessDefinition:
         """Web, realtime and background jobs in one self-recycling process."""
         lite_mode = self.bench.config.lite_mode
-        argv = [
-            str(self.python),
+        runner_args = [
             "-m",
             "frappe.runner",
             "--host=127.0.0.1",
@@ -239,12 +239,17 @@ class ProcessDefinitionBuilder:
         # fragmenting across them, and preloading only pays off before a fork.
         env = {**self.python_env(), "MALLOC_ARENA_MAX": "2", "FRAPPE_PRELOAD_MODULES": "0"}
         if dev:
-            argv.append("--verbose")
+            runner_args.append("--verbose")
         if dev and self.bench.has_python_reloader:
-            argv.append("--dev")
+            runner_args.append("--dev")
         elif dev:
             # --dev also serves assets, but refuses to start without watchdog.
             env["FRAPPE_SERVE_ASSETS"] = "1"
+        if dev and self.memray:
+            memray_output = self.bench.logs_path / "web.memray.bin"
+            argv = [str(self.python), "-m", "memray", "run", "--output", str(memray_output), "--force", *runner_args]
+        else:
+            argv = [str(self.python), *runner_args]
         return ProcessDefinition(
             name="web",
             argv=argv,

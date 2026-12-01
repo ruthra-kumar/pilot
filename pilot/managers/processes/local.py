@@ -79,9 +79,10 @@ class ProcessManager:
     )
     reset = "\033[0m"
 
-    def __init__(self, bench: "Bench", watch_admin_js: bool | None = None) -> None:
+    def __init__(self, bench: "Bench", watch_admin_js: bool | None = None, memray: bool = False) -> None:
         self.bench = bench
         self.watch_admin_js = bench.config.watch_admin_js if watch_admin_js is None else watch_admin_js
+        self.memray = memray
         self._procs: dict[str, subprocess.Popen] = {}
         self._colors: dict[str, str] = {}
         self._stopping = False
@@ -136,7 +137,7 @@ class ProcessManager:
     @property
     def _definitions(self) -> ProcessDefinitionBuilder:
         """The process definition builder."""
-        return ProcessDefinitionBuilder(self.bench, self.python, self.watch_admin_js)
+        return ProcessDefinitionBuilder(self.bench, self.python, self.watch_admin_js, memray=self.memray)
 
     def write_config(self) -> None:
         """Write the Procfile and the configs the processes need."""

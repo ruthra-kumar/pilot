@@ -300,7 +300,7 @@ class Workspace:
             site.migrate()
         PythonEnvManager(self.bench).build_assets_for_app(app)
 
-    def start(self, on_progress: Callable[[str], None] = lambda message: None) -> None:
+    def start(self, on_progress: Callable[[str], None] = lambda message: None, memray: bool = False) -> None:
         """Run the bench in the foreground until interrupted, as `pilot start` does."""
         bench = self.bench
         if not bench.is_initialized or not self.site.exists:
@@ -309,7 +309,7 @@ class Workspace:
             raise BenchError(f"Bench '{bench.config.name}' is already running.")
         on_progress(f"\n  Site   {self.site_url}")
         on_progress(f"  Login  Administrator / {ADMIN_PASSWORD}\n")
-        bench.start(on_progress)
+        bench.start(on_progress, memray=memray)
 
     def drop(self, on_progress: Callable[[str], None] = lambda message: None) -> None:
         """Delete the bench and its site. The repository is left untouched."""
