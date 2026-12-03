@@ -84,11 +84,19 @@ def check_unique_names(definitions: list[ProcessDefinition]) -> None:
 
 
 class ProcessDefinitionBuilder:
-    def __init__(self, bench: "Bench", python: Path, watch_admin_js: bool, memray: bool = False) -> None:
+    def __init__(
+        self,
+        bench: "Bench",
+        python: Path,
+        watch_admin_js: bool,
+        memray: bool = False,
+        no_watch: bool = False,
+    ) -> None:
         self.bench = bench
         self.python = python
         self.watch_admin_js = watch_admin_js
         self.memray = memray
+        self.no_watch = no_watch
 
     def prod_process_definitions(self) -> list[ProcessDefinition]:
         """The production processes: workload, Redis and Admin."""
@@ -199,7 +207,7 @@ class ProcessDefinitionBuilder:
                 "--port",
                 str(port),
             ]
-            if not self.bench.config.reload_python:
+            if self.no_watch or not self.bench.config.reload_python:
                 argv.append("--noreload")
             return ProcessDefinition(
                 name="web",
@@ -240,7 +248,7 @@ class ProcessDefinitionBuilder:
         env = {**self.python_env(), "MALLOC_ARENA_MAX": "2", "FRAPPE_PRELOAD_MODULES": "0"}
         if dev:
             runner_args.append("--verbose")
-        if dev and self.bench.has_python_reloader:
+        if dev and not self.no_watch and self.bench.has_python_reloader:
             runner_args.append("--dev")
         elif dev:
             # --dev also serves assets, but refuses to start without watchdog.

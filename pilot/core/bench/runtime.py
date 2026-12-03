@@ -39,14 +39,14 @@ class BenchRuntime:
         manager = PostgresManager(config.postgres) if config.db_type == "postgres" else MariaDBManager(config.mariadb)
         return manager.config.existing or manager.is_reachable()
 
-    def start(self, on_progress: Callable[[str], None], memray: bool = False) -> None:
+    def start(self, on_progress: Callable[[str], None], memray: bool = False, no_watch: bool = False) -> None:
         """Start the bench in development, production or setup mode."""
         self.bench.site_aliases.release_expired()
         initialized = self.bench.is_initialized
         process_manager = self.bench.config.production.process_manager
 
         if not process_manager:
-            self._start_development(initialized, on_progress, memray=memray)
+            self._start_development(initialized, on_progress, memray=memray, no_watch=no_watch)
             return
 
         if memray:
@@ -155,7 +155,11 @@ class BenchRuntime:
         self._install_js_requirements(on_progress)
 
     def _start_development(
-        self, initialized: bool, on_progress: Callable[[str], None], memray: bool = False
+        self,
+        initialized: bool,
+        on_progress: Callable[[str], None],
+        memray: bool = False,
+        no_watch: bool = False,
     ) -> None:
         """Start the development processes."""
         from pilot.managers.processes.local import ProcessManager
@@ -170,8 +174,9 @@ class BenchRuntime:
         if memray:
             self._check_memray_support()
         self._warn_fixed_dev_site(on_progress)
-        self._warn_missing_python_reloader(on_progress)
-        manager = ProcessManager(self.bench, memray=memray)
+        if not no_watch:
+            self._warn_missing_python_reloader(on_progress)
+        manager = ProcessManager(self.bench, memray=memray, no_watch=no_watch)
         self._rebuild_manager_config(manager)
         if self.bench.config.watch_apps_js:
             self._install_missing_node_dependencies(on_progress)

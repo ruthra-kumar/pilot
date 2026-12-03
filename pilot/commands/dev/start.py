@@ -14,9 +14,10 @@ class DevStartCommand(Command):
     bench_mode: ClassVar[BenchMode] = BenchMode.NONE
 
     memray: Annotated[bool, Arg(help="Profile the web process with memray (lite mode only).")] = False
+    no_watch: Annotated[bool, Arg(help="Disable the Python auto-reload watch thread.")] = False
 
     def run(self) -> None:
         """Start the workspace bench."""
         from pilot.core.workspace import Workspace
 
-        Workspace.current().start(on_progress=self.report, memray=self.memray)
+        Workspace.current().start(on_progress=self.report, memray=self.memray, no_watch=self.no_watch)
