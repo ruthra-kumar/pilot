@@ -525,6 +525,21 @@ class Bench:
         return socket
 
     @property
+    def turso_socket(self) -> Path | None:
+        """The Unix socket this bench's Turso daemon listens on, or None when
+        this bench does not use Turso. The daemon runs whenever db_type is
+        'turso', in every mode: bench console and migrate are still separate
+        processes that must share the resident Database's MVCC state through
+        it, not open the file themselves."""
+        from pilot.core.database import TURSO_SOCKET_NAME
+
+        if self.config.db_type != "turso":
+            return None
+        socket = self.config_path / TURSO_SOCKET_NAME
+        # The kernel caps a Unix socket path at 108 bytes.
+        return socket if len(bytes(socket)) < 108 else None
+
+    @property
     def realtime_socket_path(self) -> Path | None:
         """Where production realtime listens when Frappe supports a Unix socket. None for lite
         mode, the Python backend and supervisor."""

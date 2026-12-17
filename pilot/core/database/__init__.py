@@ -20,15 +20,19 @@ from pilot.core.database.base import (
     TimeConsumingQuery,
     UnusedIndex,
 )
-from pilot.core.database.engines import MariaDB, PostgreSQL, SQLite
+from pilot.core.database.engines import MariaDB, PostgreSQL, SQLite, Turso
 from pilot.core.database.engines.helpers import DEFAULT_CONNECT_TIMEOUT
 from pilot.exceptions import DatabaseError
 
 if TYPE_CHECKING:
     from pilot.config import BenchConfig
 
+# Where the bench's Turso daemon listens; also used by Bench.turso_socket.
+TURSO_SOCKET_NAME = "turso.sock"
+
 __all__ = [
     "DEFAULT_CONNECT_TIMEOUT",
+    "TURSO_SOCKET_NAME",
     "BinlogFile",
     "BinlogStatus",
     "Database",
@@ -45,6 +49,7 @@ __all__ = [
     "SQLite",
     "TableSize",
     "TimeConsumingQuery",
+    "Turso",
     "UnusedIndex",
     "make_database",
     "make_site_database",
@@ -56,7 +61,7 @@ __all__ = [
 def make_database(config: "BenchConfig") -> Database:
     """Root-level admin database connection for a bench (not site-specific)."""
     if config.db_type in ("sqlite", "turso"):
-        raise DatabaseError("SQLite and Turso have no shared server; use make_site_database() for site access")
+        raise DatabaseError("SQLite and Turso have no site-independent connection; use make_site_database()")
     if config.db_type == "postgres":
         postgres = config.postgres
         return PostgreSQL(
@@ -111,10 +116,13 @@ def make_site_database(
             database=config["db_name"],
             connect_timeout=connect_timeout,
         )
-    if db_type in ("sqlite", "turso"):
+    if db_type == "sqlite":
         # Frappe stores SQLite under sites/<site>/db/, not directly in the site folder.
         db_file = Path(bench_root) / "sites" / site_name / "db" / f"{config.get('db_name', site_name)}.db"
         return SQLite(db_path=str(db_file))
+    if db_type == "turso":
+        socket_path = Path(bench_root) / "config" / TURSO_SOCKET_NAME
+        return Turso(socket_path=socket_path, site=site_name, connect_timeout=connect_timeout)
     return MariaDB(
         host=config.get("db_host", "localhost"),
         port=int(config.get("db_port", 3306)),

@@ -23,6 +23,7 @@ ADMIN_VENV_IMPORTS = {
     "pilot/core/database/engines/mariadb.py": {"pymysql"},
     "pilot/core/database/engines/postgres.py": {"psycopg2"},
     "pilot/managers/database/mariadb.py": {"pymysql"},
+    "pilot/core/database/turso_daemon/registry.py": {"turso"},
 }
 # Scripts that pilot runs with the bench's Python and never imports.
 BENCH_PYTHON_IMPORTS = {

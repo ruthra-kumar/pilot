@@ -135,6 +135,7 @@ class AdminEnvManager:
                 "pymysql>=1.1",
                 "gunicorn>=21.2",
                 "pyjwt[crypto]>=2.8",
+                "pyturso>=0.8",
             ]
         with open(pyproject, "rb") as f:
             data = tomllib.load(f)

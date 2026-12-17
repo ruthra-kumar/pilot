@@ -99,12 +99,15 @@ class ProcessDefinitionBuilder:
         self.no_watch = no_watch
 
     def prod_process_definitions(self) -> list[ProcessDefinition]:
-        """The production processes: workload, Redis and Admin."""
+        """The production processes: workload, Redis, Admin and, for a Turso
+        bench, its daemon."""
         defs = [
             *self.workload_definitions(),
             self.redis_definition("redis_cache", "redis_cache.conf"),
             self.redis_definition("redis_queue", "redis_queue.conf"),
         ]
+        if self.bench.config.db_type == "turso":
+            defs.append(self.turso_daemon_definition())
         defs.extend(self.bench.processes.get_app_definitions())
         check_unique_names(defs)
         return defs
@@ -384,6 +387,30 @@ class ProcessDefinitionBuilder:
             ],
             log_file=self.bench.logs_path / f"{name}.log",
             stop_timeout=300,
+        )
+
+    def turso_daemon_definition(self) -> ProcessDefinition:
+        """The Turso daemon: one resident database per site, reached by every
+        process (web, workers, console, migrate) over its Unix socket."""
+        from pilot.core.server import Server
+
+        root = Server().root
+        admin = AdminEnvManager(root)
+        socket = self.bench.turso_socket
+        return ProcessDefinition(
+            name="turso",
+            argv=[
+                str(admin.python),
+                "-m",
+                "pilot.core.database.turso_daemon.daemon",
+                "--socket",
+                str(socket),
+                "--bench-root",
+                str(self.bench.path),
+            ],
+            log_file=self.bench.logs_path / "turso.log",
+            env={**self.python_env(), "PYTHONPATH": str(root)},
+            socket_file=socket,
         )
 
     def admin_definition(self) -> ProcessDefinition:
