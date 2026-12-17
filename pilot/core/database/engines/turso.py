@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import time
 from collections.abc import Sequence
 from pathlib import Path
@@ -7,10 +8,10 @@ from pathlib import Path
 from pilot.core.database.base import Database, QueryResult
 from pilot.core.database.engines.helpers import DEFAULT_CONNECT_TIMEOUT
 from pilot.core.database.turso_daemon.client import TursoDaemonClient
-from pilot.core.database.turso_daemon.protocol import DDL, READ, WRITE
+from pilot.exceptions import DatabaseError
 
 # Turso's MVCC does not allow DDL under BEGIN CONCURRENT; it needs a plain
-# exclusive BEGIN, so the daemon must know which kind of write this is.
+# exclusive BEGIN, so a write statement's own text decides which one to use.
 _DDL_KEYWORDS = ("CREATE", "ALTER", "DROP", "REINDEX", "VACUUM")
 
 # Turso's own MVCC bookkeeping table; not part of the site's schema.
@@ -34,10 +35,21 @@ class Turso(Database):
         return {"socket_path": str(self._client.socket_path), "site": self._site}
 
     def execute(self, query: str, read_only: bool = True, *, params: Sequence = ()) -> QueryResult:
-        """Run the query and return its result."""
+        """Run the query, in its own session, and return its result."""
         start = time.monotonic()
-        mode = READ if read_only else (DDL if _is_ddl(query) else WRITE)
-        result = self._client.query(self._site, mode, [{"sql": query, "params": list(params)}])[0]
+        session_id = self._client.open_session(self._site)
+        try:
+            if not read_only:
+                self._client.execute(session_id, "BEGIN" if _is_ddl(query) else "BEGIN CONCURRENT")
+            result = self._client.execute(session_id, query, list(params))
+            if not read_only:
+                self._client.execute(session_id, "COMMIT")
+        except DatabaseError:
+            if not read_only:
+                self._rollback_quietly(session_id)
+            raise
+        finally:
+            self._client.close_session(session_id)
         return QueryResult(
             columns=result["columns"],
             rows=result["rows"],
@@ -45,6 +57,10 @@ class Turso(Database):
             truncated=result.get("truncated", False),
             affected_rows=result.get("affected_rows", 0),
         )
+
+    def _rollback_quietly(self, session_id: str) -> None:
+        with contextlib.suppress(DatabaseError):
+            self._client.execute(session_id, "ROLLBACK")
 
     def get_tables(self) -> list[str]:
         """The table names."""

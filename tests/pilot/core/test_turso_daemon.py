@@ -1,10 +1,11 @@
-"""Tests for the Turso daemon: the registry, the wire protocol, and the Turso
-engine talking to a live daemon over a Unix socket."""
+"""Tests for the Turso daemon: the registry, the session protocol, and the
+Turso engine talking to a live daemon over a Unix socket."""
 
 from __future__ import annotations
 
 import json
 import threading
+import time
 from pathlib import Path
 
 import pytest
@@ -44,25 +45,29 @@ def daemon_socket(bench_root: Path):
     finally:
         server.shutdown()
         server.server_close()
-        registry.close()
         thread.join(timeout=5)
 
 
 class TestProtocolValidation:
-    def test_rejects_missing_site(self) -> None:
+    def test_open_rejects_missing_site(self) -> None:
         with pytest.raises(ValueError, match="site"):
-            protocol.validate_request({"mode": "read", "statements": [{"sql": "x"}]})
+            protocol.validate_open_request({})
 
-    def test_rejects_bad_mode(self) -> None:
-        with pytest.raises(ValueError, match="mode"):
-            protocol.validate_request({"site": "a", "mode": "nope", "statements": [{"sql": "x"}]})
+    def test_execute_rejects_missing_session_id(self) -> None:
+        with pytest.raises(ValueError, match="session_id"):
+            protocol.validate_execute_request({"sql": "select 1"})
 
-    def test_rejects_empty_statements(self) -> None:
-        with pytest.raises(ValueError, match="statements"):
-            protocol.validate_request({"site": "a", "mode": "read", "statements": []})
+    def test_execute_rejects_missing_sql(self) -> None:
+        with pytest.raises(ValueError, match="sql"):
+            protocol.validate_execute_request({"session_id": "a"})
 
-    def test_accepts_well_formed_request(self) -> None:
-        protocol.validate_request({"site": "a", "mode": "write", "statements": [{"sql": "x", "params": [1]}]})
+    def test_close_rejects_missing_session_id(self) -> None:
+        with pytest.raises(ValueError, match="session_id"):
+            protocol.validate_close_request({})
+
+    def test_drop_rejects_missing_site(self) -> None:
+        with pytest.raises(ValueError, match="site"):
+            protocol.validate_drop_request({})
 
 
 class TestDatabaseRegistry:
@@ -91,6 +96,38 @@ class TestDatabaseRegistry:
         registry = DatabaseRegistry(bench_root)
         with pytest.raises(FileNotFoundError):
             registry.connect("missing.local")
+
+    def test_drop_forgets_cached_database_so_a_replaced_file_is_reopened(self, bench_root: Path) -> None:
+        """Reproduces a failed install's rollback followed by a fresh new-site
+        of the same name: without drop(), the registry would keep serving the
+        old file's resident Database, and a retry's CREATE TABLE would fail
+        as 'already exists' against tables the old attempt left behind."""
+        registry = DatabaseRegistry(bench_root)
+        try:
+            first = registry.connect(SITE)
+            first.execute("BEGIN")
+            first.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            first.commit()
+            first.close()
+
+            db_path = registry._db_path(SITE)
+            for sidecar in db_path.parent.glob(f"{db_path.name}*"):
+                sidecar.unlink()
+            db_path.touch()
+
+            registry.drop(SITE)
+
+            second = registry.connect(SITE)
+            second.execute("BEGIN")
+            second.execute("CREATE TABLE t (id INTEGER PRIMARY KEY)")
+            second.commit()
+            second.close()
+        finally:
+            registry.close()
+
+    def test_drop_of_unknown_site_is_a_no_op(self, bench_root: Path) -> None:
+        registry = DatabaseRegistry(bench_root)
+        registry.drop("never-opened.local")
 
 
 class TestTursoEngine:
@@ -132,19 +169,44 @@ class TestTursoEngine:
         assert results == ["ok", "ok"]
 
     def test_same_row_conflict_is_reported_not_silently_lost(self, daemon_socket: Path) -> None:
-        db = Turso(socket_path=daemon_socket, site=SITE)
-        db.execute("CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT)", read_only=False)
-        db.execute("INSERT INTO t VALUES (1, 'orig')", read_only=False)
+        """Starting both threads is not enough to force a real overlap - a fast
+        round trip can let one writer finish before the other even begins, which
+        correctly produces no conflict. Use a barrier and a held-open write to
+        force both transactions to genuinely overlap, so this tests the conflict
+        path deterministically instead of by timing luck.
+
+        Setup must create the row inside an explicit transaction, matching how
+        Turso.execute() always talks to the daemon in production: a row written
+        by a bare autocommit statement does not get MVCC version tracking, so a
+        later concurrent write to it never conflicts - confirmed directly against
+        the daemon, not a theory."""
+        from pilot.core.database.turso_daemon.client import TursoDaemonClient
+
+        setup = TursoDaemonClient(daemon_socket)
+        setup_session = setup.open_session(SITE)
+        setup.execute(setup_session, "BEGIN")
+        setup.execute(setup_session, "CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT)")
+        setup.execute(setup_session, "INSERT INTO t VALUES (1, 'orig')")
+        setup.execute(setup_session, "COMMIT")
+        setup.close_session(setup_session)
 
         results: list[str | None] = [None, None]
+        barrier = threading.Barrier(2)
 
         def writer(label: str, idx: int) -> None:
-            client = Turso(socket_path=daemon_socket, site=SITE)
+            client = TursoDaemonClient(daemon_socket)
+            session_id = client.open_session(SITE)
             try:
-                client.execute("UPDATE t SET val=? WHERE id=1", read_only=False, params=(label,))
+                client.execute(session_id, "BEGIN CONCURRENT")
+                barrier.wait()  # both transactions open before either writes
+                client.execute(session_id, "UPDATE t SET val=? WHERE id=1", params=(label,))
+                time.sleep(0.3)  # hold the write open to force real overlap
+                client.execute(session_id, "COMMIT")
                 results[idx] = "ok"
             except DatabaseError as exc:
                 results[idx] = f"error: {exc}"
+            finally:
+                client.close_session(session_id)
 
         threads = [threading.Thread(target=writer, args=(label, i)) for i, label in enumerate(["X", "Y"])]
         for thread in threads:
@@ -162,3 +224,70 @@ class TestTursoEngine:
         assert db.is_healthy() is False
         with pytest.raises(DatabaseError):
             db.execute("SELECT 1")
+
+
+class TestSessionLifecycle:
+    def test_statements_across_separate_execute_calls_share_one_transaction(self, daemon_socket: Path) -> None:
+        """The whole point of sessions: BEGIN, several separate execute calls,
+        then COMMIT, all against the SAME held-open connection - exactly how
+        Frappe's own database layer streams statements one at a time."""
+        from pilot.core.database.turso_daemon.client import TursoDaemonClient
+
+        client = TursoDaemonClient(daemon_socket)
+        session_id = client.open_session(SITE)
+        client.execute(session_id, "CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT)")
+        client.execute(session_id, "BEGIN CONCURRENT")
+        client.execute(session_id, "INSERT INTO t VALUES (1, 'a')")
+        client.execute(session_id, "SAVEPOINT sp1")
+        client.execute(session_id, "UPDATE t SET val='b' WHERE id=1")
+        client.execute(session_id, "ROLLBACK TO SAVEPOINT sp1")
+        client.execute(session_id, "RELEASE SAVEPOINT sp1")
+        client.execute(session_id, "COMMIT")
+        client.close_session(session_id)
+
+        other = TursoDaemonClient(daemon_socket)
+        verify_session = other.open_session(SITE)
+        result = other.execute(verify_session, "SELECT * FROM t")
+        other.close_session(verify_session)
+        assert result["rows"] == [[1, "a"]]
+
+    def test_execute_against_unknown_session_returns_404(self, daemon_socket: Path) -> None:
+        from pilot.core.database.turso_daemon.client import TursoDaemonClient
+
+        client = TursoDaemonClient(daemon_socket)
+        with pytest.raises(DatabaseError, match="No such session"):
+            client.execute("does-not-exist", "SELECT 1")
+
+    def test_closing_a_session_with_an_open_transaction_rolls_it_back(self, daemon_socket: Path) -> None:
+        from pilot.core.database.turso_daemon.client import TursoDaemonClient
+
+        client = TursoDaemonClient(daemon_socket)
+        session_id = client.open_session(SITE)
+        client.execute(session_id, "CREATE TABLE t (id INTEGER PRIMARY KEY, val TEXT)")
+        client.execute(session_id, "BEGIN CONCURRENT")
+        client.execute(session_id, "INSERT INTO t VALUES (1, 'a')")
+        client.close_session(session_id)  # never committed
+
+        other = TursoDaemonClient(daemon_socket)
+        verify_session = other.open_session(SITE)
+        result = other.execute(verify_session, "SELECT * FROM t")
+        other.close_session(verify_session)
+        assert result["rows"] == []
+
+    def test_drop_site_lets_a_replaced_file_be_reopened(self, bench_root: Path, daemon_socket: Path) -> None:
+        from pilot.core.database.turso_daemon.client import TursoDaemonClient
+
+        client = TursoDaemonClient(daemon_socket)
+        session_id = client.open_session(SITE)
+        client.execute(session_id, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        client.close_session(session_id)
+
+        db_path = bench_root / "sites" / SITE / "db" / f"{SITE}.db"
+        for sidecar in db_path.parent.glob(f"{db_path.name}*"):
+            sidecar.unlink()
+        db_path.touch()
+        client.drop_site(SITE)
+
+        session_id = client.open_session(SITE)
+        client.execute(session_id, "CREATE TABLE t (id INTEGER PRIMARY KEY)")
+        client.close_session(session_id)

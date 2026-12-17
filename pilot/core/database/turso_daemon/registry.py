@@ -40,6 +40,16 @@ class DatabaseRegistry:
         with self._lock:
             self._databases.clear()
 
+    def drop(self, site: str) -> None:
+        """Forget this site's resident Database, if any, so the next connect()
+        reopens its file. Call this whenever the file on disk may have been
+        replaced or deleted out from under the registry: a dropped site, a
+        failed install's rollback, or bootstrapping from a backup. A session
+        connection minted before the drop keeps working, held alive by its own
+        reference to the old Database."""
+        with self._lock:
+            self._databases.pop(site, None)
+
     def _database(self, site: str) -> PyTursoDatabase:
         with self._lock:
             db = self._databases.get(site)

@@ -6,8 +6,15 @@ import http.client
 import json
 import socket
 from pathlib import Path
+from typing import Any
 
-from pilot.core.database.turso_daemon.protocol import HEALTH_PATH, QUERY_PATH
+from pilot.core.database.turso_daemon.protocol import (
+    CLOSE_PATH,
+    DROP_PATH,
+    EXECUTE_PATH,
+    HEALTH_PATH,
+    OPEN_PATH,
+)
 from pilot.exceptions import DatabaseError
 
 
@@ -29,17 +36,36 @@ class TursoDaemonClient:
         self.socket_path = socket_path
         self._timeout = timeout
 
-    def query(self, site: str, mode: str, statements: list[dict]) -> list[dict]:
-        """POST one logical transaction; raises DatabaseError on any failure."""
-        body = json.dumps({"site": site, "mode": mode, "statements": statements}).encode()
+    def open_session(self, site: str) -> str:
+        """A new session for this site; raises DatabaseError if the daemon or site is unreachable."""
+        return self._post(OPEN_PATH, {"site": site})["session_id"]
+
+    def execute(self, session_id: str, sql: str, params: list[Any] = ()) -> dict[str, Any]:
+        """Run one statement against an open session and return its result.
+        Raises DatabaseError on failure; the message contains "conflict" or
+        "busy" when the caller should retry the whole transaction."""
+        return self._post(EXECUTE_PATH, {"session_id": session_id, "sql": sql, "params": list(params)})
+
+    def close_session(self, session_id: str) -> None:
+        self._post(CLOSE_PATH, {"session_id": session_id})
+
+    def drop_site(self, site: str) -> None:
+        """Forget this site's resident Database, so a later session reopens
+        its file instead of reusing a handle to a file deleted or replaced
+        out from under the daemon (a site drop, or a failed install's
+        rollback followed by a fresh new-site)."""
+        self._post(DROP_PATH, {"site": site})
+
+    def _post(self, path: str, body: dict) -> dict:
+        payload = json.dumps(body).encode()
         conn = _UnixHTTPConnection(self.socket_path, self._timeout)
         try:
-            conn.request("POST", QUERY_PATH, body=body, headers={"Content-Type": "application/json"})
+            conn.request("POST", path, body=payload, headers={"Content-Type": "application/json"})
             response = conn.getresponse()
-            payload = json.loads(response.read())
+            result = json.loads(response.read())
             if response.status != 200:
-                raise DatabaseError(payload.get("error", f"Turso daemon returned {response.status}"))
-            return payload["results"]
+                raise DatabaseError(result.get("error", f"Turso daemon returned {response.status}"))
+            return result
         except OSError as exc:
             raise DatabaseError(f"Cannot reach the Turso daemon at {self.socket_path}: {exc}") from exc
         finally:

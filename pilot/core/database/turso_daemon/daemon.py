@@ -9,11 +9,20 @@ import http.server
 import json
 import socketserver
 from pathlib import Path
-from typing import Any
 
-from pilot.core.database.engines.helpers import MAX_ROWS
-from pilot.core.database.turso_daemon.protocol import DDL, HEALTH_PATH, QUERY_PATH, WRITE, validate_request
+from pilot.core.database.turso_daemon.protocol import (
+    CLOSE_PATH,
+    DROP_PATH,
+    EXECUTE_PATH,
+    HEALTH_PATH,
+    OPEN_PATH,
+    validate_close_request,
+    validate_drop_request,
+    validate_execute_request,
+    validate_open_request,
+)
 from pilot.core.database.turso_daemon.registry import DatabaseRegistry
+from pilot.core.database.turso_daemon.sessions import SessionManager, UnknownSessionError
 
 # Substrings pyturso's own conflict/busy errors are known to contain; anything
 # else is a genuine failure, not something the caller should retry as-is.
@@ -24,8 +33,15 @@ class UnixHTTPServer(socketserver.ThreadingMixIn, socketserver.UnixStreamServer)
     daemon_threads = True
 
     def __init__(self, socket_path: Path, registry: DatabaseRegistry) -> None:
+        # Set before super().__init__(): a bind failure makes socketserver's
+        # own constructor call server_close() for cleanup before this method
+        # gets to run anything after that call.
+        self.sessions = SessionManager(registry)
         super().__init__(str(socket_path), RequestHandler)
-        self.registry = registry
+
+    def server_close(self) -> None:
+        self.sessions.close_all()
+        super().server_close()
 
 
 class RequestHandler(http.server.BaseHTTPRequestHandler):
@@ -43,22 +59,72 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
             self._respond(404, {"error": f"no such route: {self.path}"})
 
     def do_POST(self) -> None:
-        if self.path != QUERY_PATH:
+        routes = {
+            OPEN_PATH: self._open,
+            EXECUTE_PATH: self._execute,
+            CLOSE_PATH: self._close,
+            DROP_PATH: self._drop,
+        }
+        handler = routes.get(self.path)
+        if handler is None:
             self._respond(404, {"error": f"no such route: {self.path}"})
             return
         length = int(self.headers.get("Content-Length", 0))
         try:
             request = json.loads(self.rfile.read(length))
-            validate_request(request)
-        except (ValueError, json.JSONDecodeError) as exc:
+        except json.JSONDecodeError as exc:
             self._respond(400, {"error": str(exc)})
             return
+        handler(request)
+
+    def _open(self, request: dict) -> None:
         try:
-            results = run_query(self.server.registry, request)
-            self._respond(200, {"results": results})
+            validate_open_request(request)
+            session_id = self.server.sessions.open(request["site"])
+        except ValueError as exc:
+            self._respond(400, {"error": str(exc)})
+        except FileNotFoundError as exc:
+            self._respond(404, {"error": str(exc)})
+        except Exception as exc:  # reported to the caller as an HTTP error, not raised here
+            self._respond(500, {"error": str(exc)})
+        else:
+            self._respond(200, {"session_id": session_id})
+
+    def _execute(self, request: dict) -> None:
+        try:
+            validate_execute_request(request)
+            result = self.server.sessions.execute(request["session_id"], request["sql"], request.get("params", []))
+        except ValueError as exc:
+            self._respond(400, {"error": str(exc)})
+        except UnknownSessionError as exc:
+            self._respond(404, {"error": str(exc)})
         except Exception as exc:  # reported to the caller as an HTTP error, not raised here
             retryable = any(m in str(exc).lower() for m in RETRYABLE_MESSAGES)
             self._respond(409 if retryable else 500, {"error": str(exc), "retryable": retryable})
+        else:
+            self._respond(200, result)
+
+    def _close(self, request: dict) -> None:
+        try:
+            validate_close_request(request)
+            self.server.sessions.close(request["session_id"])
+        except ValueError as exc:
+            self._respond(400, {"error": str(exc)})
+        except Exception as exc:  # reported to the caller as an HTTP error, not raised here
+            self._respond(500, {"error": str(exc)})
+        else:
+            self._respond(200, {"status": "ok"})
+
+    def _drop(self, request: dict) -> None:
+        try:
+            validate_drop_request(request)
+            self.server.sessions.drop(request["site"])
+        except ValueError as exc:
+            self._respond(400, {"error": str(exc)})
+        except Exception as exc:  # reported to the caller as an HTTP error, not raised here
+            self._respond(500, {"error": str(exc)})
+        else:
+            self._respond(200, {"status": "ok"})
 
     def _respond(self, status: int, body: dict) -> None:
         payload = json.dumps(body).encode()
@@ -69,54 +135,23 @@ class RequestHandler(http.server.BaseHTTPRequestHandler):
         self.wfile.write(payload)
 
 
-BEGIN_BY_MODE = {WRITE: "BEGIN CONCURRENT", DDL: "BEGIN"}
-
-
-def run_query(registry: DatabaseRegistry, request: dict) -> list[dict[str, Any]]:
-    """Run every statement of one logical transaction and return their results.
-    DDL needs a plain, exclusive BEGIN: Turso's MVCC does not allow it under
-    BEGIN CONCURRENT."""
-    mode = request["mode"]
-    begin = BEGIN_BY_MODE.get(mode)
-    conn = registry.connect(request["site"])
-    try:
-        if begin:
-            conn.execute(begin)
-        results = [_execute(conn, statement) for statement in request["statements"]]
-        if begin:
-            conn.commit()
-        return results
-    except Exception:
-        if begin:
-            conn.rollback()
-        raise
-    finally:
-        conn.close()
-
-
-def _execute(conn: Any, statement: dict) -> dict[str, Any]:
-    cursor = conn.execute(statement["sql"], statement.get("params", []))
-    if cursor.description:
-        columns = [d[0] for d in cursor.description]
-        raw = cursor.fetchmany(MAX_ROWS + 1)
-        truncated = len(raw) > MAX_ROWS
-        rows = [list(r) for r in raw[:MAX_ROWS]]
-    else:
-        columns, rows, truncated = [], [], False
-    return {"columns": columns, "rows": rows, "affected_rows": cursor.rowcount or 0, "truncated": truncated}
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--socket", required=True, type=Path)
     parser.add_argument("--bench-root", required=True, type=Path)
     args = parser.parse_args()
 
+    # A socket file from a previous run blocks bind(); the process manager
+    # removes it before each start where it can (systemd's ExecStartPre), but
+    # not every manager does, so the daemon removes it itself too.
+    args.socket.unlink(missing_ok=True)
+
     registry = DatabaseRegistry(args.bench_root)
     server = UnixHTTPServer(args.socket, registry)
     try:
         server.serve_forever()
     finally:
+        server.server_close()
         registry.close()
 
 
